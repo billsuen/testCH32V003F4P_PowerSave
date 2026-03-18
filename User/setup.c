@@ -1,11 +1,13 @@
 #include "setup.h"
 
 static volatile uint16_t ledDuty = LED_PWM_DEFAULT_DUTY;
+static const uint32_t SETUP_ADC_TSVREFE = 0x00800000U;
 
 static void Setup_Gpio(void);
 static void Setup_SwitchExti(void);
 static void Setup_SysTick(void);
 static void Setup_Tim1Pwm(void);
+static void Setup_BatterySense(void);
 static void Setup_ConfigurePwmPin(void);
 static void Setup_ConfigureSwitchPin(void);
 static void Setup_ConfigureUnusedPinsForStandby(void);
@@ -16,6 +18,7 @@ void Setup_Init(void)
     Setup_Gpio();
     Setup_SwitchExti();
     Setup_Tim1Pwm();
+    Setup_BatterySense();
     Setup_SysTick();
 }
 
@@ -35,6 +38,42 @@ uint16_t Setup_GetLedDuty(void)
     return ledDuty;
 }
 
+void Setup_ForceLedDutyOutput(uint16_t duty)
+{
+    if(duty > LED_PWM_RESOLUTION)
+    {
+        duty = LED_PWM_RESOLUTION;
+    }
+
+    TIM_SetCompare1(TIM1, duty);
+}
+
+void Setup_StartBatterySampleTrigger(uint16_t settleTimeUs)
+{
+    uint16_t arrValue;
+
+    if(settleTimeUs < 2U)
+    {
+        settleTimeUs = 2U;
+    }
+
+    arrValue = (uint16_t)(settleTimeUs + 2U);
+
+    TIM_Cmd(TIM2, DISABLE);
+    TIM_SetCounter(TIM2, 0U);
+    TIM_SetCompare1(TIM2, settleTimeUs);
+    TIM_SetAutoreload(TIM2, arrValue);
+    TIM_ClearFlag(TIM2, TIM_FLAG_CC1 | TIM_FLAG_Update);
+    TIM_GenerateEvent(TIM2, TIM_EventSource_Update);
+    TIM_Cmd(TIM2, ENABLE);
+}
+
+void Setup_StopBatterySampleTrigger(void)
+{
+    TIM_Cmd(TIM2, DISABLE);
+    TIM_ClearFlag(TIM2, TIM_FLAG_CC1 | TIM_FLAG_Update);
+}
+
 void Setup_PrepareForStandby(void)
 {
     /* Stop active peripherals and put high-risk pins into analog mode to
@@ -45,6 +84,10 @@ void Setup_PrepareForStandby(void)
     TIM1->CTLR2 = 0;
     TIM1->DMAINTENR = 0;
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_TIM1, DISABLE);
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM2, DISABLE);
+
+    ADC_Cmd(ADC1, DISABLE);
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_ADC1, DISABLE);
 
     USART_Cmd(USART1, DISABLE);
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_USART1, DISABLE);
@@ -66,6 +109,7 @@ void Setup_RestoreAfterStandby(void)
     Setup_ConfigurePwmPin();
     Setup_ConfigureSwitchPin();
     Setup_Tim1Pwm();
+    Setup_BatterySense();
     Setup_SetLedDuty(ledDuty);
     USART_Printf_Init(57600);
 }
@@ -140,6 +184,55 @@ static void Setup_Tim1Pwm(void)
     TIM1->CTLR1 |= TIM_ARPE;
     TIM1->SWEVGR = TIM_UG;
     TIM1->CTLR1 |= TIM_CEN;
+}
+
+static void Setup_BatterySense(void)
+{
+    ADC_InitTypeDef adcInit;
+    TIM_TimeBaseInitTypeDef timBase;
+    TIM_OCInitTypeDef ocInit;
+
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_ADC1, ENABLE);
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM2, ENABLE);
+    RCC_ADCCLKConfig(RCC_PCLK2_Div8);
+
+    ADC_DeInit(ADC1);
+    ADC_StructInit(&adcInit);
+    adcInit.ADC_ExternalTrigConv = ADC_ExternalTrigConv_T2_CC1;
+    ADC_Init(ADC1, &adcInit);
+    ADC1->CTLR2 |= SETUP_ADC_TSVREFE;
+    ADC_RegularChannelConfig(ADC1, ADC_Channel_Vrefint, 1U, BATTERY_ADC_SAMPLE_TIME);
+    ADC_ITConfig(ADC1, ADC_IT_EOC, ENABLE);
+    ADC_ExternalTrigConvCmd(ADC1, ENABLE);
+    ADC_Cmd(ADC1, ENABLE);
+
+    ADC_ResetCalibration(ADC1);
+    while(ADC_GetResetCalibrationStatus(ADC1) != RESET)
+    {
+    }
+
+    ADC_StartCalibration(ADC1);
+    while(ADC_GetCalibrationStatus(ADC1) != RESET)
+    {
+    }
+
+    TIM_TimeBaseStructInit(&timBase);
+    timBase.TIM_Prescaler = 47U;
+    timBase.TIM_CounterMode = TIM_CounterMode_Up;
+    timBase.TIM_Period = BATTERY_PWM_BLANK_US + 2U;
+    timBase.TIM_ClockDivision = TIM_CKD_DIV1;
+    TIM_TimeBaseInit(TIM2, &timBase);
+    TIM_SelectOnePulseMode(TIM2, TIM_OPMode_Single);
+
+    TIM_OCStructInit(&ocInit);
+    ocInit.TIM_OCMode = TIM_OCMode_Timing;
+    ocInit.TIM_OutputState = TIM_OutputState_Disable;
+    ocInit.TIM_Pulse = BATTERY_PWM_BLANK_US;
+    TIM_OC1Init(TIM2, &ocInit);
+    TIM_CCxCmd(TIM2, TIM_Channel_1, TIM_CCx_Disable);
+    TIM_Cmd(TIM2, DISABLE);
+
+    NVIC_EnableIRQ(ADC_IRQn);
 }
 
 static void Setup_ConfigurePwmPin(void)

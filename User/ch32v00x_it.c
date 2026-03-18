@@ -10,6 +10,7 @@
 * microcontroller manufactured by Nanjing Qinheng Microelectronics.
 *******************************************************************************/
 #include <ch32v00x_it.h>
+#include "service.h"
 
 void NMI_Handler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
 void HardFault_Handler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
@@ -41,6 +42,13 @@ void HardFault_Handler(void)
   while (1)
   {
   }
+}
+
+void ADC1_IRQHandler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
+
+void ADC1_IRQHandler(void)
+{
+    Service_BatteryAdcIrqHandler();
 }
 
 

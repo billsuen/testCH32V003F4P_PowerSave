@@ -44,6 +44,8 @@ int main(void)
     uint16_t requestedDuty = 0U;
     uint16_t limitedDuty;
     uint16_t appliedDuty = 0xFFFFU;
+    uint16_t batteryMv;
+    uint16_t batteryRaw;
 
     NVIC_PriorityGroupConfig(NVIC_PriorityGroup_1);
     SystemCoreClockUpdate();
@@ -106,6 +108,13 @@ int main(void)
             appliedDuty = limitedDuty;
             Setup_SetLedDuty(appliedDuty);
             printf("PWM duty:%u\r\n", appliedDuty);
+        }
+
+        if(Service_GetAndClearBatterySampleReady() != 0U)
+        {
+            batteryMv = Service_GetBatteryMilliVolts();
+            batteryRaw = Service_GetBatteryRawCode();
+            printf("VDD:%umV VrefCode:%u\r\n", batteryMv, batteryRaw);
         }
 
         Main_EnterStandbyIfReady(currentMode);
